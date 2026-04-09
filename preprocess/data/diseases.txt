@@ -1,0 +1,20 @@
+hypertension
+diabetes mellitus
+hyperlipidemia
+asthma
+insomnia
+depression
+anxiety
+gastroesophageal reflux
+peptic ulcer
+osteoarthritis
+rheumatoid arthritis
+migraine
+allergic rhinitis
+hypothyroidism
+anemia
+acne
+psoriasis
+gout
+glaucoma
+heart failure

@@ -1,0 +1,154 @@
+version: "3.9"
+
+services:
+
+  # ── Neo4j Graph Database ───────────────────
+  neo4j:
+    image: neo4j:latest
+    container_name: medrelate-neo4j
+    ports:
+      - "7474:7474"   # Browser UI
+      - "7687:7687"   # Bolt protocol
+    environment:
+      NEO4J_AUTH: "${NEO4J_USER}/${NEO4J_PASSWORD}"
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*"
+      # ── Memory tuning for vector index workloads ──
+      # Env var translation: single _ → dot (.)  |  double __ → underscore (_)
+      # server.memory.heap.initial_size  → NEO4J_server_memory_heap_initial__size
+      # server.memory.heap.max_size      → NEO4J_server_memory_heap_max__size
+      # server.memory.pagecache.size     → NEO4J_server_memory_pagecache_size  (single _ before size!)
+      NEO4J_server_memory_heap_initial__size: "512m"
+      NEO4J_server_memory_heap_max__size: "2G"
+      NEO4J_server_memory_pagecache_size: "1G"
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    healthcheck:
+      test: ["CMD", "cypher-shell", "-u", "${NEO4J_USER}", "-p", "${NEO4J_PASSWORD}", "RETURN 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 30s
+    restart: unless-stopped
+
+  # ── Step 1: openFDA Raw Data Fetcher ───────
+  data-pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: medrelate-data-pipeline
+    env_file:
+      - .env
+    volumes:
+      - ./preprocess/data:/app/preprocess/data
+    command: ["python", "preprocess/fetch_fda_data.py"]
+    restart: "no"
+
+  # ── Step 2: LLM Extraction & Cleaning ──────
+  process-extract:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: medrelate-process-extract
+    env_file:
+      - .env
+    volumes:
+      - ./preprocess/data:/app/preprocess/data
+    command: ["python", "preprocess/process_and_extract.py"]
+    restart: "no"
+
+  # ── Step 3: Graph Builder ───────────────────
+  build-graph:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: medrelate-build-graph
+    env_file:
+      - .env
+    volumes:
+      - ./preprocess/data:/app/preprocess/data
+    command: ["python", "preprocess/build_graph.py"]
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    restart: "no"
+
+  # ── Step 4: Semantic Chunking & Vector Indexing ──
+  vector-indexing:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: medrelate-vector-indexing
+    env_file:
+      - .env
+    volumes:
+      - ./preprocess/data:/app/preprocess/data
+    command: ["python", "preprocess/vector_indexing.py"]
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    restart: "no"
+
+  # ── Step 5a: FastAPI Backend ───────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: medrelate-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Override so the container uses the Docker internal network name
+      NEO4J_URI: bolt://neo4j:7687
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Step 5b: Next.js Frontend ──────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: medrelate-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      # Browser-side fetch → must be the host-accessible URL
+      NEXT_PUBLIC_BACKEND_URL: http://localhost:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  # ── Step 6: RAGAS Evaluator (run on-demand) ────
+  # Usage:
+  #   docker compose run --rm evaluator                              # default questions
+  #   docker compose run --rm evaluator --generate-testset           # generate + evaluate
+  #   docker compose run --rm evaluator --testset docs/evaluation_testset.csv
+  evaluator:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: medrelate-evaluator
+    env_file:
+      - .env
+    environment:
+      NEO4J_URI: bolt://neo4j:7687
+    volumes:
+      - ./docs:/app/../docs          # mount docs/ so CSV reports are written to host
+      - ./preprocess/data:/app/../preprocess/data
+    # entrypoint (not command) so extra args from `docker compose run` are APPENDED
+    # e.g. `docker compose run --rm evaluator --generate-testset`
+    # executes:  python evaluator.py --generate-testset
+    entrypoint: ["python", "evaluator.py"]
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  neo4j_data:
+  neo4j_logs:

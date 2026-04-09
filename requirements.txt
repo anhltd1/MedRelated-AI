@@ -1,0 +1,8 @@
+requests==2.32.3
+pandas==2.2.3
+python-dotenv==1.0.1
+openai==1.75.0
+neo4j==5.28.1
+langchain-openai>=0.3.0
+langchain-experimental>=0.3.0
+rapidfuzz

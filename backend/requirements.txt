@@ -1,0 +1,22 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic-settings>=2.5.0
+langchain-openai>=0.3.0       # Embeddings only (text-embedding-3-small)
+langchain-anthropic>=0.3.0    # Chat / Generator (Claude Haiku)
+langchain-core>=0.3.0
+neo4j==5.28.1
+python-dotenv==1.0.1
+
+# ── Two-Stage Retrieval (rag_service.py) ──────────────────────────────────────
+# Cohere re-ranker — requires COHERE_API_KEY in .env.
+# Safe to leave installed even if the key is absent (fallback is used instead).
+langchain-cohere>=0.3.0
+
+# Local CrossEncoder fallback — used when COHERE_API_KEY is not set.
+# Model: cross-encoder/ms-marco-MiniLM-L-6-v2 (~86 MB, downloaded on first run).
+sentence-transformers>=3.0.0
+
+# Evaluation (evaluator.py)
+ragas==0.2.6
+datasets>=2.18.0
+pandas>=2.0.0
